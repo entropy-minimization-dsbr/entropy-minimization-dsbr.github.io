@@ -22,9 +22,8 @@
     <ul class="authors">
       <li>Tim Nielen<sup>1,*</sup></li>
       <li>Sameer Ambekar<sup>1,2,3,4,*</sup></li>
-      <li>Johannes Kiechle<sup>1,2,3,5</sup></li>
       <li>Daniel M. Lang<sup>1,2,#</sup></li>
-      <li>Julia A. Schnabel<sup>1,2,3,4,6,#</sup></li>
+      <li>Julia A. Schnabel<sup>1,2,3,4,5,#</sup></li>
     </ul>
 
     <ol class="affiliations">
@@ -32,7 +31,6 @@
       <li>Institute of Machine Learning in Biomedical Imaging, Helmholtz Munich, Germany</li>
       <li>Munich Center for Machine Learning (MCML)</li>
       <li>relAI – Konrad Zuse School of Excellence in Reliable AI</li>
-      <li>TUM University Hospital Rechts der Isar</li>
       <li>School of Biomedical Engineering and Imaging Sciences, King’s College London, UK</li>
     </ol>
     <p class="contrib"><sup>*</sup>Shared first authorship &nbsp;·&nbsp; <sup>#</sup>Shared last authorship</p>
@@ -70,7 +68,7 @@
 
     <section id="code">
       <h2>Using DSBR with minimal edits</h2>
-      <p>DSBR is a small change to entropy minimization (EM; <a href="https://arxiv.org/abs/2006.10726">Wang et al., ICLR 2021</a>). It needs no extra forward pass, sample filter or augmentation, because it only changes how the per-sample entropies are averaged. Only the methods that change are shown; the rest of the class stays the same.</p>
+      <p>DSBR is a small change to entropy minimization (EM). Below, <em>Before</em> is Tent, the reference EM implementation (<a href="https://arxiv.org/abs/2006.10726">Wang et al., ICLR 2021</a>; <a href="https://github.com/DequanWang/tent">code</a>), and <em>After</em> is the same class with the DSBR edits. DSBR needs no extra forward pass, sample filter or augmentation: it only reweights each sample's entropy by how often its predicted class occurs. Helpers such as <code>softmax_entropy</code> and <code>copy_model_and_optimizer</code> are unchanged from Tent.</p>
       <div class="codebox">
         <div class="codebox-bar">
           <div class="codebox-tabs" role="tablist" aria-label="Code view">
@@ -84,101 +82,73 @@
             <span>Copy</span>
           </button>
         </div>
-        <div class="diff" id="code-view" data-view="changes" role="tabpanel" aria-labelledby="tab-changes" tabindex="0"><span class="dl del"><span class="mk" aria-hidden="true">−</span>class EM(Algorithm):</span><span class="dl add"><span class="mk" aria-hidden="true">+</span>class DSBR(Algorithm):</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>    def __init__(self, input_shape, num_classes, num_domains, hparams, algorithm):</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>        super().__init__(input_shape, num_classes, num_domains, hparams)</span><span class="dl del"><span class="mk" aria-hidden="true">−</span>        self.base_optimizer = hparams.get(&#x27;base_optimizer&#x27;, &#x27;SGD&#x27;)</span><span class="dl add"><span class="mk" aria-hidden="true">+</span>        self.base_optimizer = hparams.get(&#x27;base_optimizer&#x27;, &#x27;Adam&#x27;)</span><span class="dl del"><span class="mk" aria-hidden="true">−</span>        self.use_sam = hparams.get(&#x27;use_sam&#x27;, False)  # Control SAM usage via hparams</span><span class="dl add"><span class="mk" aria-hidden="true">+</span>        self.use_sam = False</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>        self.use_come = hparams.get(&#x27;use_come&#x27;, False)  # Control COME usage via hparams</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>        if self.use_come:</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>            self.entropy_fn = entropy_of_opinion</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>        else:</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>            self.entropy_fn = softmax_entropy</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span></span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>        self.num_classes = num_classes</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span></span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>        self.model, self.optimizer = self.configure_model_optimizer(algorithm, lr=hparams[&#x27;lr&#x27;])</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>        self.steps = hparams.get(&#x27;num_update_steps&#x27;, 1)</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>        assert self.steps &gt; 0, &quot;requires &gt;= 1 step(s) to forward and update&quot;</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>        self.episodic = False</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span></span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>        # note: if the model is never reset, like for continual adaptation,</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>        # then skipping the state copy would save memory</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>        self.model_state, self.optimizer_state = \</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>            copy_model_and_optimizer(self.model, self.optimizer)</span><span class="dl add"><span class="mk" aria-hidden="true">+</span>        self.cluster_distribution = torch.ones(num_classes) / num_classes</span><span class="dl add"><span class="mk" aria-hidden="true">+</span>        self.ema_alpha = hparams.get(&#x27;ema_alpha&#x27;, 0.9)</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span></span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>    @torch.enable_grad()  # ensure grads in possible no grad context for testing</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>    def forward_and_adapt(self, x, model, optimizer):</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>        &quot;&quot;&quot;Forward and adapt model on batch of data.</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>        Measure entropy of the model prediction, take gradients, and update params.</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>        &quot;&quot;&quot;</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>        # forward</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>        optimizer.zero_grad()</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>        outputs = model(x)</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>        # adapt</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>        entropys = self.entropy_fn(outputs)</span><span class="dl add"><span class="mk" aria-hidden="true">+</span>        cluster_ids = outputs.argmax(dim=1)</span><span class="dl add"><span class="mk" aria-hidden="true">+</span>        local_cluster_distribution = torch.bincount(cluster_ids, minlength=self.num_classes) / len(cluster_ids)</span><span class="dl add"><span class="mk" aria-hidden="true">+</span>        self.cluster_distribution = self.ema_alpha * self.cluster_distribution.to(entropys.device) + (1 - self.ema_alpha) * local_cluster_distribution</span><span class="dl add"><span class="mk" aria-hidden="true">+</span>        entropys = entropys / (self.num_classes * self.cluster_distribution[cluster_ids])</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>        loss = entropys.mean(0)</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>        loss.backward()</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>        optimizer.step()</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>        return outputs</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span></span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>    def reset(self):</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>        if self.model_state is None or self.optimizer_state is None:</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>            raise Exception(&quot;cannot reset without saved model/optimizer state&quot;)</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>        load_model_and_optimizer(self.model, self.optimizer,</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>                                 self.model_state, self.optimizer_state)</span><span class="dl add"><span class="mk" aria-hidden="true">+</span>        self.cluster_distribution = torch.ones_like(self.cluster_distribution) / len(self.cluster_distribution)</span></div>
+        <div class="diff" id="code-view" data-view="changes" role="tabpanel" aria-labelledby="tab-changes" tabindex="0"><span class="dl del"><span class="mk" aria-hidden="true">−</span>class Tent(nn.Module):</span><span class="dl add"><span class="mk" aria-hidden="true">+</span>class DSBR(nn.Module):</span><span class="dl del"><span class="mk" aria-hidden="true">−</span>    def __init__(self, model, optimizer, steps=1, episodic=False):</span><span class="dl add"><span class="mk" aria-hidden="true">+</span>    def __init__(self, model, optimizer, num_classes, alpha=0.9, steps=1, episodic=False):</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>        super().__init__()</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>        self.model = model</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>        self.optimizer = optimizer</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>        self.steps = steps</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>        self.episodic = episodic</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>        self.model_state, self.optimizer_state = \</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>            copy_model_and_optimizer(self.model, self.optimizer)</span><span class="dl add"><span class="mk" aria-hidden="true">+</span>        self.alpha = alpha  # EMA decay, the only hyperparameter</span><span class="dl add"><span class="mk" aria-hidden="true">+</span>        self.class_freq = torch.ones(num_classes) / num_classes</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span></span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>    def forward(self, x):</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>        if self.episodic:</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>            self.reset()</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>        for _ in range(self.steps):</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>            outputs = self.forward_and_adapt(x)</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>        return outputs</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span></span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>    @torch.enable_grad()</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>    def forward_and_adapt(self, x):</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>        outputs = self.model(x)</span><span class="dl add"><span class="mk" aria-hidden="true">+</span>        preds = outputs.argmax(1)</span><span class="dl add"><span class="mk" aria-hidden="true">+</span>        batch_freq = torch.bincount(preds, minlength=len(self.class_freq)) / len(preds)</span><span class="dl add"><span class="mk" aria-hidden="true">+</span>        self.class_freq = self.alpha * self.class_freq.to(x.device) + (1 - self.alpha) * batch_freq</span><span class="dl add"><span class="mk" aria-hidden="true">+</span>        weights = 1 / (len(self.class_freq) * self.class_freq[preds])</span><span class="dl del"><span class="mk" aria-hidden="true">−</span>        loss = softmax_entropy(outputs).mean(0)</span><span class="dl add"><span class="mk" aria-hidden="true">+</span>        loss = (weights * softmax_entropy(outputs)).mean(0)</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>        loss.backward()</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>        self.optimizer.step()</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>        self.optimizer.zero_grad()</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>        return outputs</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span></span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>    def reset(self):</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>        load_model_and_optimizer(self.model, self.optimizer,</span><span class="dl ctx"><span class="mk" aria-hidden="true"> </span>                                 self.model_state, self.optimizer_state)</span><span class="dl add"><span class="mk" aria-hidden="true">+</span>        self.class_freq = torch.ones_like(self.class_freq) / len(self.class_freq)</span></div>
       </div>
-      <pre id="code-before" hidden>class EM(Algorithm):
-    def __init__(self, input_shape, num_classes, num_domains, hparams, algorithm):
-        super().__init__(input_shape, num_classes, num_domains, hparams)
-        self.base_optimizer = hparams.get(&#x27;base_optimizer&#x27;, &#x27;SGD&#x27;)
-        self.use_sam = hparams.get(&#x27;use_sam&#x27;, False)  # Control SAM usage via hparams
-        self.use_come = hparams.get(&#x27;use_come&#x27;, False)  # Control COME usage via hparams
-        if self.use_come:
-            self.entropy_fn = entropy_of_opinion
-        else:
-            self.entropy_fn = softmax_entropy
-
-        self.num_classes = num_classes
-
-        self.model, self.optimizer = self.configure_model_optimizer(algorithm, lr=hparams[&#x27;lr&#x27;])
-        self.steps = hparams.get(&#x27;num_update_steps&#x27;, 1)
-        assert self.steps &gt; 0, &quot;requires &gt;= 1 step(s) to forward and update&quot;
-        self.episodic = False
-
-        # note: if the model is never reset, like for continual adaptation,
-        # then skipping the state copy would save memory
+      <pre id="code-before" hidden>class Tent(nn.Module):
+    def __init__(self, model, optimizer, steps=1, episodic=False):
+        super().__init__()
+        self.model = model
+        self.optimizer = optimizer
+        self.steps = steps
+        self.episodic = episodic
         self.model_state, self.optimizer_state = \
             copy_model_and_optimizer(self.model, self.optimizer)
 
-    @torch.enable_grad()  # ensure grads in possible no grad context for testing
-    def forward_and_adapt(self, x, model, optimizer):
-        &quot;&quot;&quot;Forward and adapt model on batch of data.
-        Measure entropy of the model prediction, take gradients, and update params.
-        &quot;&quot;&quot;
-        # forward
-        optimizer.zero_grad()
-        outputs = model(x)
-        # adapt
-        entropys = self.entropy_fn(outputs)
-        loss = entropys.mean(0)
+    def forward(self, x):
+        if self.episodic:
+            self.reset()
+        for _ in range(self.steps):
+            outputs = self.forward_and_adapt(x)
+        return outputs
+
+    @torch.enable_grad()
+    def forward_and_adapt(self, x):
+        outputs = self.model(x)
+        loss = softmax_entropy(outputs).mean(0)
         loss.backward()
-        optimizer.step()
+        self.optimizer.step()
+        self.optimizer.zero_grad()
         return outputs
 
     def reset(self):
-        if self.model_state is None or self.optimizer_state is None:
-            raise Exception(&quot;cannot reset without saved model/optimizer state&quot;)
         load_model_and_optimizer(self.model, self.optimizer,
                                  self.model_state, self.optimizer_state)</pre>
-      <pre id="code-after" hidden>class DSBR(Algorithm):
-    def __init__(self, input_shape, num_classes, num_domains, hparams, algorithm):
-        super().__init__(input_shape, num_classes, num_domains, hparams)
-        self.base_optimizer = hparams.get(&#x27;base_optimizer&#x27;, &#x27;Adam&#x27;)
-        self.use_sam = False
-        self.use_come = hparams.get(&#x27;use_come&#x27;, False)  # Control COME usage via hparams
-        if self.use_come:
-            self.entropy_fn = entropy_of_opinion
-        else:
-            self.entropy_fn = softmax_entropy
-
-        self.num_classes = num_classes
-
-        self.model, self.optimizer = self.configure_model_optimizer(algorithm, lr=hparams[&#x27;lr&#x27;])
-        self.steps = hparams.get(&#x27;num_update_steps&#x27;, 1)
-        assert self.steps &gt; 0, &quot;requires &gt;= 1 step(s) to forward and update&quot;
-        self.episodic = False
-
-        # note: if the model is never reset, like for continual adaptation,
-        # then skipping the state copy would save memory
+      <pre id="code-after" hidden>class DSBR(nn.Module):
+    def __init__(self, model, optimizer, num_classes, alpha=0.9, steps=1, episodic=False):
+        super().__init__()
+        self.model = model
+        self.optimizer = optimizer
+        self.steps = steps
+        self.episodic = episodic
         self.model_state, self.optimizer_state = \
             copy_model_and_optimizer(self.model, self.optimizer)
-        self.cluster_distribution = torch.ones(num_classes) / num_classes
-        self.ema_alpha = hparams.get(&#x27;ema_alpha&#x27;, 0.9)
+        self.alpha = alpha  # EMA decay, the only hyperparameter
+        self.class_freq = torch.ones(num_classes) / num_classes
 
-    @torch.enable_grad()  # ensure grads in possible no grad context for testing
-    def forward_and_adapt(self, x, model, optimizer):
-        &quot;&quot;&quot;Forward and adapt model on batch of data.
-        Measure entropy of the model prediction, take gradients, and update params.
-        &quot;&quot;&quot;
-        # forward
-        optimizer.zero_grad()
-        outputs = model(x)
-        # adapt
-        entropys = self.entropy_fn(outputs)
-        cluster_ids = outputs.argmax(dim=1)
-        local_cluster_distribution = torch.bincount(cluster_ids, minlength=self.num_classes) / len(cluster_ids)
-        self.cluster_distribution = self.ema_alpha * self.cluster_distribution.to(entropys.device) + (1 - self.ema_alpha) * local_cluster_distribution
-        entropys = entropys / (self.num_classes * self.cluster_distribution[cluster_ids])
-        loss = entropys.mean(0)
+    def forward(self, x):
+        if self.episodic:
+            self.reset()
+        for _ in range(self.steps):
+            outputs = self.forward_and_adapt(x)
+        return outputs
+
+    @torch.enable_grad()
+    def forward_and_adapt(self, x):
+        outputs = self.model(x)
+        preds = outputs.argmax(1)
+        batch_freq = torch.bincount(preds, minlength=len(self.class_freq)) / len(preds)
+        self.class_freq = self.alpha * self.class_freq.to(x.device) + (1 - self.alpha) * batch_freq
+        weights = 1 / (len(self.class_freq) * self.class_freq[preds])
+        loss = (weights * softmax_entropy(outputs)).mean(0)
         loss.backward()
-        optimizer.step()
+        self.optimizer.step()
+        self.optimizer.zero_grad()
         return outputs
 
     def reset(self):
-        if self.model_state is None or self.optimizer_state is None:
-            raise Exception(&quot;cannot reset without saved model/optimizer state&quot;)
         load_model_and_optimizer(self.model, self.optimizer,
                                  self.model_state, self.optimizer_state)
-        self.cluster_distribution = torch.ones_like(self.cluster_distribution) / len(self.cluster_distribution)</pre>
+        self.class_freq = torch.ones_like(self.class_freq) / len(self.class_freq)</pre>
     </section>
 
     <section id="results">
