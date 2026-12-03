@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="only light">
   <title>Interactive Demo | DSBR</title>
   <meta name="description" content="Interactive demo for the NeurIPS 2026 Spotlight paper “Entropy Minimization without Model Collapse”: see how Entropy Minimization and DSBR weight every sample, and watch the model collapse under Entropy Minimization but not under DSBR.">
-  <link rel="stylesheet" href="demo/demo.css?v=15">
+  <link rel="stylesheet" href="demo/demo.css?v=16">
   <script defer src="demo/engine.js?v=4"></script>
   <script defer src="demo/models.js?v=4"></script>
   <script defer src="demo/demo.js?v=14"></script>
@@ -55,9 +55,11 @@
         <p class="axis-title">Share of the total weight, by predicted class <span>(10-batch average)</span></p>
         <div class="stream-wrap"><canvas class="stream" data-stream role="img" aria-label="Share of the total weight per predicted class over batches under Entropy Minimization"></canvas></div>
         <p class="readout" data-readout></p>
-        <p class="axis-title">Weight of one sample, by predicted class</p>
-        <svg class="weights" data-weights role="img" aria-label="Weight of one sample for each predicted class under Entropy Minimization"></svg>
-        <p class="caption">Every sample has a weight of 1, whatever its class, so each class’s share of the weight simply follows the predictions.</p>
+        <div class="weights-block">
+          <p class="axis-title">Weight of one sample, by predicted class</p>
+          <svg class="weights" data-weights role="img" aria-label="Weight of one sample for each predicted class under Entropy Minimization"></svg>
+          <p class="caption">Every sample has a weight of 1, whatever its class, so each class’s share of the weight simply follows the predictions.</p>
+        </div>
       </article>
       <article class="panel" data-method="DSBR">
         <header class="panel-head">
@@ -67,9 +69,11 @@
         <p class="axis-title">Share of the total weight, by predicted class <span>(10-batch average)</span></p>
         <div class="stream-wrap"><canvas class="stream" data-stream role="img" aria-label="Share of the total weight per predicted class over batches under DSBR"></canvas></div>
         <p class="readout" data-readout></p>
-        <p class="axis-title">Weight of one sample, by predicted class</p>
-        <svg class="weights" data-weights role="img" aria-label="Weight of one sample for each predicted class under DSBR"></svg>
-        <p class="caption">A tall bar marks a suppressed class, one the model currently predicts rarely. DSBR raises its weight so that it is not drowned out.</p>
+        <div class="weights-block">
+          <p class="axis-title">Weight of one sample, by predicted class</p>
+          <svg class="weights" data-weights role="img" aria-label="Weight of one sample for each predicted class under DSBR"></svg>
+          <p class="caption">A tall bar marks a suppressed class, one the model currently predicts rarely. DSBR raises its weight so that it is not drowned out.</p>
+        </div>
       </article>
     </div>
 

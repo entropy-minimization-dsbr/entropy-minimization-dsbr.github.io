@@ -13,6 +13,8 @@
 
 html {
   scroll-behavior: smooth;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 
 body {
@@ -456,6 +458,10 @@ footer {
     height: 1px;
     overflow: hidden;
     clip: rect(0 0 0 0);
+  }
+
+  .diff {
+    font-size: 0.72rem;
   }
 
   .codebox-meta {

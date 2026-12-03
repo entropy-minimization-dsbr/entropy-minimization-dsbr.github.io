@@ -104,6 +104,9 @@ footer { padding-block: 32px 40px; color: var(--muted); font-size: 0.9rem; }
   .panels { grid-template-columns: minmax(0, 1fr); }
   .slider input { width: 140px; }
 }
+@media (max-width: 640px) {
+  .weights-block { display: none; }
+}
 @media (prefers-reduced-motion: reduce) {
   .play { transition: none; }
   .live.on .dot { animation: none; }
